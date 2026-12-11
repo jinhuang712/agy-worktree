@@ -41,6 +41,8 @@ SESSION_TTL_HOURS = 12  # another session counts as live this long after its las
 SESSION_PRUNE_DAYS = 7  # `start` deletes session files untouched for this long
 GC_MIN_AGE_HOURS = 24  # `gc` leaves worktrees alone that saw activity this recently; "gcMinAgeHours"
 PUSH_TIMEOUT = 120  # seconds `git push` may take; below LOCK_TIMEOUT so a hung remote frees the lock
+SESSION_START_LIMIT = 8  # worktrees the SessionStart notice lists
+ANNOUNCED_SUFFIX = ".announced.json"  # in .git/agy-wt/active/: the binding the model was last told about
 CONFLICT_MARKER = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
 
 
@@ -362,6 +364,8 @@ def purge_bindings_for_worktree(repo: Repo, wt_path: str | Path) -> list[str]:
     """Delete every active binding that points at wt_path. Returns the session ids unbound."""
     target, gone = os.path.realpath(str(wt_path)), []
     for f in repo.active_dir.glob("*.json"):
+        if f.name.endswith(ANNOUNCED_SUFFIX):
+            continue  # what the PreInvocation hook told the model; it clears itself on the next turn
         try:
             wt = json.loads(f.read_text()).get("worktree")
         except (OSError, json.JSONDecodeError, AttributeError):
@@ -503,10 +507,9 @@ def copy_worktreeinclude(repo: Repo, dest: Path) -> list[str]:
     return copied
 
 
-def cmd_start(args):
-    repo = Repo()
-    sid = session_id(args.session)
-    name = sanitize(args.name)
+def fork_preflight(repo: Repo, raw_name: str, takes: list[str], allow_nested: bool) -> dict:
+    """Everything `start` and `open` check before they change anything. Raises WtError."""
+    name = sanitize(raw_name)
     branch = BRANCH_PREFIX + name
     base = repo.branch()
     if base is None:
@@ -515,28 +518,35 @@ def cmd_start(args):
         raise WtError(f"already on {base}; stacking worktrees is not supported")
     if repo.rebase_in_progress():
         raise WtError("a rebase is in progress; finish or abort it first")
-    if not repo.is_main and not args.allow_nested:
-        raise WtError(f"run `start` from the main checkout ({repo.main_root}), not from another worktree")
-
+    if not repo.is_main and not allow_nested:
+        raise WtError(f"run this from the main checkout ({repo.main_root}), not from another worktree")
     wt_path = repo.main_root / WT_DIR / name
     tag = STASH_TAG + name
-    resumed_stash = repo.find_stash(tag)
-
-    if repo.ref_exists(f"refs/heads/{branch}") and not resumed_stash:
+    stash = repo.find_stash(tag)
+    if repo.ref_exists(f"refs/heads/{branch}") and not stash:
         raise WtError(f"branch {branch} already exists (use a different name or `agy-wt abandon {name}`)")
     if wt_path.exists() and any(wt_path.iterdir()):
         raise WtError(f"{wt_path} already exists")
-
     dirty = {it["path"]: it for it in repo.status()}
     take: list[str] = []
-    for p in args.take or []:
+    for p in takes or []:
         p = os.path.relpath((repo.root / p).resolve(strict=False), repo.root.resolve())
         if p not in dirty:
             raise WtError(f"--take {p}: not a modified or untracked path")
         take.append(p)
         if "orig" in dirty[p]:
             take.append(dirty[p]["orig"])
+    return {"name": name, "branch": branch, "base": base, "wt_path": wt_path, "tag": tag, "stash": stash,
+            "take": take}
 
+
+def create_worktree(repo: Repo, raw_name: str, sid: str, takes: list[str], allow_nested: bool,
+                    bind: bool) -> dict:
+    """Create agy-wt-<name> at .agents/worktrees/<name> from the current branch, moving `takes` into it.
+    An empty sid records no session: no edit log and no binding."""
+    pf = fork_preflight(repo, raw_name, takes, allow_nested)
+    name, branch, base, wt_path, tag, take = pf["name"], pf["branch"], pf["base"], pf["wt_path"], pf["tag"], pf["take"]
+    resumed_stash = pf["stash"]
     base_sha = repo.sha("HEAD")
     steps = []
 
@@ -581,19 +591,87 @@ def cmd_start(args):
         steps.append(f"copied {len(copied)} .worktreeinclude file(s)")
 
     # the moved files are now edited in the worktree: keep them ours there, so `plan` inside it still works
-    if applied:
+    if applied and sid:
         repo.record_session(sid, os.path.realpath(wt_path), applied)
     pruned = repo.prune_sessions()
     if pruned:
         steps.append(f"pruned {pruned} stale session file(s)")
-    if not args.no_bind:
+    bound = bool(bind and sid)
+    if bound:
         write_binding(repo, sid, wt_path, branch, base)
         steps.append(f"bound session {sid} to {wt_path}")
-    emit({
+    return {
         "ok": True, "name": name, "branch": branch, "base": base, "base_sha": base_sha,
-        "worktree": str(wt_path), "taken": applied, "copied": copied, "bound": not args.no_bind,
-        "steps": steps,
-    })
+        "worktree": str(wt_path), "taken": applied, "copied": copied, "bound": bound, "steps": steps,
+    }
+
+
+def cmd_start(args):
+    repo = Repo()
+    sid = session_id(args.session)
+    emit(create_worktree(repo, args.name, sid, args.take, args.allow_nested, not args.no_bind))
+
+
+# --- open (CLI launcher) --------------------------------------------------------
+
+OPEN_FLAGS = {"--dry-run": "dry_run", "--allow-nested": "allow_nested"}
+
+
+def split_open_args(args):
+    """Move agy-wt's own `open` flags that follow the name out of the agy arguments. Scanning stops at
+    `--` (dropped) or at the first other token: everything from there on is passed to agy unchanged."""
+    rest = list(args.agy_args or [])
+    while rest:
+        tok = rest[0]
+        if tok == "--":
+            rest.pop(0)
+            break
+        if tok in OPEN_FLAGS:
+            setattr(args, OPEN_FLAGS[tok], True)
+            rest.pop(0)
+        elif tok == "--session" and len(rest) > 1:
+            args.session = rest[1]
+            del rest[:2]
+        elif tok.startswith("--session="):
+            args.session = tok.partition("=")[2]
+            rest.pop(0)
+        elif tok == "--take":
+            rest.pop(0)
+            while rest and not rest[0].startswith("-"):
+                args.take.append(rest.pop(0))
+        else:
+            break
+    args.agy_args = rest
+
+
+def cmd_open(args):
+    """Create (or reopen) a worktree and exec agy inside it. --dry-run changes nothing and execs nothing."""
+    split_open_args(args)
+    repo = Repo()
+    sid = args.session or os.environ.get(SESSION_ENV) or ""
+    name = sanitize(args.name)
+    branch = BRANCH_PREFIX + name
+    wt_path = repo.main_root / WT_DIR / name
+    reg = next((w for w in repo.worktrees() if same_path(w["path"], wt_path)), None)
+    reopened = not args.take and wt_path.is_dir() and reg is not None and reg.get("branch") == branch
+    agy_bin = os.environ.get("AGY_BIN") or shutil.which("agy")
+    if not agy_bin and not args.dry_run:
+        raise WtError("agy binary not found on PATH; set AGY_BIN or install Antigravity CLI")
+    info: dict = {"ok": True, "name": name, "branch": branch, "worktree": str(wt_path), "reopened": reopened}
+    if reopened:
+        info["base"] = repo.cfg(f"branch.{branch}.agyWtBase")
+    elif args.dry_run:
+        pf = fork_preflight(repo, name, args.take, args.allow_nested)
+        info.update(base=pf["base"], take=pf["take"])
+    else:
+        info.update(create_worktree(repo, name, sid, args.take, args.allow_nested, bind=False))
+    cmd = [agy_bin or "agy", *args.agy_args]
+    if args.dry_run:
+        emit({**info, "dry_run": True, "cmd": cmd, "cwd": str(wt_path)})
+    print(f"agy-wt: {'reopening' if reopened else 'opened'} {wt_path} on {branch}; starting agy there",
+          file=sys.stderr, flush=True)
+    os.chdir(str(wt_path))
+    os.execvp(agy_bin, cmd)
 
 
 # --- metadata, adoption and targeting ------------------------------------------
@@ -1379,6 +1457,173 @@ def cmd_list(args):
     emit({"ok": True, "worktrees": items, "main": str(repo.main_root)})
 
 
+# --- AGY hooks -------------------------------------------------------------------
+# Each reads one AGY hook payload on stdin, prints one AGY hook result on stdout and exits 0. Any error
+# fails open: the hook prints its neutral result, so a broken hook never blocks the conversation.
+
+def inject(text: str) -> dict:
+    return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+
+
+def hook_repo(data: dict) -> Repo | None:
+    """The repository of the agent's cwd, or of the first workspace path when cwd is empty."""
+    cwd = data.get("cwd")
+    if not cwd:
+        paths = data.get("workspacePaths")
+        cwd = next((p for p in paths if isinstance(p, str) and p), None) if isinstance(paths, list) else None
+    if not isinstance(cwd, str) or not cwd or not os.path.isdir(cwd):
+        return None
+    try:
+        return Repo(cwd)
+    except WtError:
+        return None
+
+
+def hook_path(data: dict) -> tuple[Path | None, str | None]:
+    """(absolute target path, conversation id) of a write_file / edit_file call."""
+    call = data.get("toolCall")
+    cargs = call.get("args") if isinstance(call, dict) else None
+    cargs = cargs if isinstance(cargs, dict) else {}
+    path = cargs.get("Path") or cargs.get("path") or cargs.get("file_path")
+    sid = data.get("conversationId")
+    if not isinstance(path, str) or not path or not isinstance(sid, str) or not sid:
+        return None, None
+    p = Path(path).expanduser()
+    if not p.is_absolute():
+        cwd = data.get("cwd")
+        if not isinstance(cwd, str) or not cwd:
+            return None, None
+        p = Path(cwd) / p
+    return p, sid
+
+
+def hook_session_start(data: dict) -> dict:
+    """Name the worktrees that still hold unlanded commits or uncommitted files; silent when none do."""
+    repo = hook_repo(data)
+    if repo is None:
+        return {}
+    here = os.path.realpath(repo.root)
+    pending = [w for w in assess_all(repo, gc_min_age(repo, None))
+               if os.path.realpath(w["path"]) != here and w.get("branch")
+               and ((w.get("ahead", 0) > 0 and not w.get("merged")) or w.get("dirty", 0) > 0)]
+    if not pending:
+        return {}
+    lines = ["agy-wt: worktrees with unlanded work in this repository:"]
+    for w in pending[:SESSION_START_LIMIT]:
+        rel = os.path.relpath(os.path.realpath(w["path"]), os.path.realpath(repo.main_root))
+        work = []
+        if w.get("ahead", 0) > 0 and not w.get("merged"):
+            work.append(f"{w['ahead']} unlanded commit(s) on {w.get('base')}")
+        if w.get("dirty", 0) > 0:
+            work.append(f"{w['dirty']} uncommitted file(s)")
+        lines.append(f"- {w['branch']} at {rel}: {', '.join(work)}, idle {w.get('idle_hours', 0):g}h")
+    if len(pending) > SESSION_START_LIMIT:
+        lines.append(f"- ... and {len(pending) - SESSION_START_LIMIT} more")
+    lines.append("Land one with /agy-wt:land (inside its worktree, or `agy-wt land --name <name>`); "
+                 "run /agy-wt:status for the full picture.")
+    return inject("\n".join(lines))
+
+
+def hook_post_edit(data: dict) -> dict:
+    """Record a file this conversation edited, relative to the checkout it lives in."""
+    if data.get("error"):
+        return {}  # a failed edit changed nothing
+    p, sid = hook_path(data)
+    if p is None or sid is None:
+        return {}
+    start = p.parent if p.parent.is_dir() else Path(data.get("cwd") or os.getcwd())
+    try:
+        repo = Repo(str(start))
+    except WtError:
+        return {}
+    rel = os.path.relpath(os.path.realpath(p), os.path.realpath(repo.root))
+    if rel == ".." or rel.startswith(".." + os.sep) or rel == ".git" or rel.startswith(".git" + os.sep):
+        return {}
+    repo.record_session(sid, repo.root, [rel])
+    return {}
+
+
+def write_json_atomic(f: Path, data: dict):
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    os.replace(tmp, f)
+
+
+def hook_pre_invocation(data: dict) -> dict:
+    """Tell the model once when this conversation gets bound to a worktree and once when the binding
+    ends. PreInvocation runs before every model call, so an unchanged state stays silent."""
+    repo, sid = hook_repo(data), data.get("conversationId")
+    if repo is None or not isinstance(sid, str) or not sid:
+        return {}
+    f = repo.active_dir / f"{safe_sid(sid)}{ANNOUNCED_SUFFIX}"
+    binding, _ = read_binding(repo, sid)
+    if binding is None:
+        if not f.exists():
+            return {}
+        f.unlink(missing_ok=True)
+        return inject(f"agy-wt: worktree binding cleared; this conversation is back on the main checkout "
+                      f"({repo.main_root}).")
+    cur = {k: binding.get(k) for k in ("worktree", "branch", "base")}
+    try:
+        prev = json.loads(f.read_text()) if f.exists() else None
+    except (OSError, json.JSONDecodeError):
+        prev = None
+    if isinstance(prev, dict) and prev.get("worktree") == cur["worktree"] and prev.get("branch") == cur["branch"]:
+        return {}
+    write_json_atomic(f, cur)
+    wt = cur["worktree"]
+    return inject(f"agy-wt: this conversation is bound to worktree {wt} (branch {cur['branch']}, base "
+                  f"{cur['base']}). Perform edits, builds, tests, and commits inside {wt}. Reading reference "
+                  f"files in the main checkout ({repo.main_root}) is fine. Run /agy-wt:land when ready to land.")
+
+
+def inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + os.sep)
+
+
+def hook_pre_edit(data: dict) -> dict:
+    """Ask before a bound conversation writes into the shared main checkout. Never rewrites the call."""
+    allow = {"decision": "allow"}
+    p, sid = hook_path(data)
+    repo = hook_repo(data)
+    if p is None or sid is None or repo is None:
+        return allow
+    binding, _ = read_binding(repo, sid)
+    if binding is None:
+        return allow
+    target = os.path.realpath(p)
+    main = os.path.realpath(repo.main_root)
+    if (inside(target, os.path.realpath(binding["worktree"]))
+            or inside(target, os.path.realpath(repo.main_root / WT_DIR))
+            or inside(target, os.path.realpath(repo.common))
+            or not inside(target, main)):
+        return allow
+    rel = os.path.relpath(target, main)
+    return {"decision": "ask",
+            "reason": f"agy-wt: this conversation is bound to worktree {binding['worktree']} (branch "
+                      f"{binding.get('branch')}). Confirm if you intentionally want to modify {rel} in the "
+                      f"shared main checkout ({repo.main_root}) instead of the worktree."}
+
+
+HOOKS = {
+    "session-start": (hook_session_start, {}),
+    "post-edit": (hook_post_edit, {}),
+    "pre-invocation": (hook_pre_invocation, {}),
+    "pre-edit": (hook_pre_edit, {"decision": "allow"}),
+}
+
+
+def cmd_hook(args):
+    handler, neutral = HOOKS[args.event]
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+        out = handler(data if isinstance(data, dict) else {})
+    except Exception:  # fail open: a hook must never block the conversation
+        out = neutral
+    print(json.dumps(out, ensure_ascii=False))
+    sys.exit(EXIT_OK)
+
+
 # --- preview / pr -------------------------------------------------------------
 
 def cmd_preview(args):
@@ -1470,7 +1715,9 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--name", help="worktree or branch name (default: current worktree or active binding)")
         return p
 
-    add("track", "hook: record a file this session edited (stdin JSON)")
+    add("track", "record a file this session edited (stdin JSON, generic hook payload)")
+    p = add("hook", "AGY hook entry points: read the hook payload on stdin, print the hook result")
+    p.add_argument("event", choices=sorted(HOOKS))
     add("plan", "classify dirty files: ours / theirs / shared / unknown", session=True)
     p = add("start", "create an agy-wt-<name> worktree from the current branch, taking listed paths", session=True)
     p.add_argument("name")
@@ -1505,6 +1752,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title")
     p.add_argument("--body")
     p.add_argument("--draft", action="store_true")
+    p = add("open", "create (or reopen) an agy-wt-<name> worktree and start agy inside it", session=True)
+    p.add_argument("name")
+    p.add_argument("--take", nargs="*", default=[], help="dirty paths to move into the new worktree")
+    p.add_argument("--allow-nested", action="store_true")
+    p.add_argument("--dry-run", action="store_true", help="report what would happen; change nothing")
+    p.add_argument("agy_args", nargs=argparse.REMAINDER, help="arguments for agy (after the name, or after --)")
     p = add("abandon", "from the main checkout: bring changes back (or discard them) and remove the worktree")
     p.add_argument("name")
     p.add_argument("--discard", action="store_true")

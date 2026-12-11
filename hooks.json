@@ -1,0 +1,42 @@
+{
+  "agy-wt": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/session_start.sh",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./hooks/pre_invocation.sh",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/pre_edit.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/post_edit.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
