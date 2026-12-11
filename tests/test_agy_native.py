@@ -16,7 +16,9 @@ from test_core import BIN, SCRIPT, Base, setUpModule  # noqa: F401  (setUpModule
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "hooks"
-CJK = re.compile(r"[　-〿぀-ヿ㐀-䶿一-鿿가-힯＀-￯]")
+# CJK punctuation, kana, ideographs, Hangul and full-width forms, as code points so this file holds none
+CJK_RANGES = [(0x3000, 0x30FF), (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xAC00, 0xD7AF), (0xFF00, 0xFFEF)]
+CJK = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in CJK_RANGES) + "]")
 # names of another host's tooling that must never leak into this plugin, split so this file holds none
 LEGACY = ["." + "claude/", "claude" + "-wt", "CLAUDE_CODE" + "_SESSION_ID", "wt" + "Base",
           "Enter" + "Worktree", "Exit" + "Worktree"]

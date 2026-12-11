@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """agy-worktree: deterministic git state machine behind agy-wt worktrees and single-step landing.
 
-Stdlib only. Every subcommand prints one JSON object on stdout.
+Stdlib only. Every subcommand prints one JSON object on stdout, except `hook`, which prints one AGY hook
+result and always exits 0, and `open`, which execs agy unless --dry-run is given.
 Exit codes: 0 ok, 1 error or failed precondition, 7 merge conflicts pending, 8 verify failed,
 9 landed but push failed.
 """
