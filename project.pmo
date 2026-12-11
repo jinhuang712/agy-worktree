@@ -36,7 +36,9 @@ title: Phase 2: AGY-native plugin, hooks, and seamless isolation
 
 summary: Implement AGY hooks (session file tracking, startup reminders, isolation guard), plugin manifest and core skills, and the CLI launcher
 
-status: claimed
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
 
 rank: zj
 
@@ -63,7 +65,9 @@ title: Phase 3: End-to-end verification and release readiness
 
 summary: Build the full throwaway-repo e2e test suite, validate the plugin manifest, write docs, and verify local installation
 
-status: claimed
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12); agy plugin validate . --strict --json (exit 0, 3 skills, 1 rule, 1 hook set) & agy plugin install verification (2026-12-12)
 
 rank: zk
 
@@ -408,9 +412,15 @@ title: E6: One-command isolated CLI launch
 
 summary: Verify terminal launcher creates a worktree and starts an agy CLI session directly inside it
 
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
+
 class: verdict
 
 target: CLI launcher creates a managed worktree and execs agy directly with that worktree as cwd
+
+value: agy-wt open creates/reopens worktree, moves --take files, respects --dry-run, and execs agy with cwd=worktree
+
+result: met
 
 parent: obj-session-isolation
 
@@ -498,9 +508,15 @@ title: E9: AGY plugin validation and zero-dependency compliance
 
 summary: Verify plugin manifest and hooks pass agy plugin validate with zero third-party packages and green e2e suite
 
+proof: agy plugin validate . --strict --json (exit 0, 3 skills, 1 rule, 1 hook set) & agy plugin install verification (2026-12-12)
+
 class: verdict
 
 target: agy plugin validate . passes with zero errors, runtime uses Python 3 stdlib only, and full e2e suite is green
+
+value: 50/50 e2e tests passed, stdlib-only, zero CJK, strict plugin validate exit 0, local agy plugin install verified
+
+result: met
 
 parent: obj-agy-native-quality
 
@@ -519,9 +535,15 @@ title: E4: Accurate per-session dirty file separation
 
 summary: Verify ours/theirs/shared/unknown classification under concurrent multi-session edits and moving only this session's files
 
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
+
 class: verdict
 
 target: Under concurrent multi-session edits, ours/theirs/shared/unknown classification is exact and only this session's files move into the worktree
+
+value: PostToolUse hook payloads feed plan ours/theirs/shared/unknown accurately (TestPostEdit + TestPlanStartBinding)
+
+result: met
 
 parent: obj-session-isolation
 
@@ -536,9 +558,15 @@ title: E7: Quiet on-demand reminder at session start
 
 summary: Verify SessionStart hook emits an AGY injectSteps notice only when unlanded or dirty worktrees exist, staying silent otherwise
 
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
+
 class: verdict
 
 target: SessionStart hook emits valid AGY injectSteps reminder when unlanded/dirty worktrees exist and stays completely silent when none exist
+
+value: SessionStart hook emits injectSteps only when unlanded/dirty worktrees exist and fails open outside Git
+
+result: met
 
 parent: obj-visibility-gc
 
@@ -576,9 +604,15 @@ title: E5: Model-driven mid-session isolation and automatic unbinding
 
 summary: Verify mid-session worktree binding delivers clear context to the model, guards stray main-checkout writes without hijacking tool calls, and unbinds after landing
 
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
+
 class: verdict
 
 target: Mid-session binding injects active worktree context cleanly, stray main-checkout writes trigger a safety prompt without silent arg rewriting, and landing unbinds the session
+
+value: PreInvocation announces transitions once; PreToolUse emits ask only on main checkout without overwrite; landing unbinds cleanly
+
+result: met
 
 parent: obj-session-isolation
 
@@ -616,7 +650,9 @@ title: AGY hooks (session edit tracking, startup reminder, active context)
 
 summary: Track write_file/edit_file edits per conversationId in PostToolUse and emit AGY injectSteps reminders in SessionStart
 
-status: claimed
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
 
 priority: P0
 
@@ -637,7 +673,9 @@ title: AGY CLI isolated launcher (agy-wt open)
 
 summary: Fill the missing native CLI worktree flag by creating a worktree and launching agy directly inside it via agy-wt open
 
-status: claimed
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
 
 priority: P1
 
@@ -681,7 +719,9 @@ title: Documentation, plugin validation, and local install verification
 
 summary: Write clear README and configuration docs, pass agy plugin validate ., and verify real local plugin installation
 
-status: claimed
+status: verified
+
+proof: agy plugin validate . --strict --json (exit 0, 3 skills, 1 rule, 1 hook set) & agy plugin install verification (2026-12-12)
 
 priority: P1
 
@@ -702,7 +742,9 @@ title: Full-scenario end-to-end automated test suite
 
 summary: Test multi-session separation, foreign adoption, conflict diffs, landing locks, overlapping dirty base refusal, PR/squash, GC, and AGY hook contracts in throwaway repos
 
-status: claimed
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
 
 priority: P0
 
@@ -767,7 +809,9 @@ title: AGY plugin manifest and core skills (/agy-wt:worktree, /agy-wt:land, /agy
 
 summary: Author plugin.json (name: agy-wt), hooks.json, rules/AGENTS.md, and core skills covering selective fork, conflict-aware one-step landing, PR workflow, and global status
 
-status: claimed
+status: verified
+
+proof: agy plugin validate . --strict --json (exit 0, 3 skills, 1 rule, 1 hook set) & agy plugin install verification (2026-12-12)
 
 priority: P0
 
@@ -788,7 +832,9 @@ title: Model-driven mid-session worktree entry and soft safety guard
 
 summary: Bind the session to its new worktree via PreInvocation context so the model works explicitly inside it, with a lightweight confirmation prompt on stray main-checkout writes and automatic unbinding on land
 
-status: claimed
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (50/50 passed on commit 9fcf86e, 2026-12-12)
 
 priority: P0
 
@@ -832,7 +878,9 @@ title: Limit git reset in abandon to restored patch paths instead of bare git re
 
 summary: Running bare git reset -q after applying an abandon patch unstages unrelated staged files in the main checkout; scope the reset to only the patch's paths
 
-status: claimed
+status: verified
+
+proof: tests/test_core.py::TestAbandon::test_abandon_keeps_unrelated_staged_files_staged (commit 0178c67, 50/50 passed)
 
 priority: P2
 
