@@ -1,6 +1,8 @@
 pmo.html
+project.pmo.lock
 __pycache__/
 *.pyc
 .DS_Store
 .agents/worktrees/
-project.pmo.lock
+.broom/
+.ruff_cache/

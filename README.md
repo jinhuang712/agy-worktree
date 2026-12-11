@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" width="96" height="96" alt="Agy Worktree logo" />
+</p>
+
 # Agy Worktree
 
 Isolate parallel [Antigravity](https://antigravity.google/) sessions into per-task Git worktrees in the

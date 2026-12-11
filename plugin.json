@@ -3,6 +3,7 @@
   "displayName": "Agy Worktree",
   "version": "0.1.0",
   "description": "Isolate parallel Antigravity sessions into per-task Git worktrees mid-conversation and land them back with rebase, conflict context, verification, locking, and cleanup.",
+  "logo": "assets/logo.png",
   "author": {
     "name": "Jin Huang",
     "url": "https://github.com/jinhuang712"
