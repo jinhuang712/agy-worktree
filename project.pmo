@@ -7,7 +7,9 @@ title: Phase 1: Core state machine and safe landing loop
 
 summary: Build the zero-dependency JSON Git state machine covering adoption, rebase, conflict breakdown, verification, locked fast-forward landing, and cleanup
 
-status: idea
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
 
 rank: zi
 
@@ -68,6 +70,8 @@ rank: zk
 link: delivers feat-docs-and-release
 
 link: delivers feat-e2e-tests
+
+link: delivers issue-abandon-scoped-reset
 
 link: must-pass eval-plugin-validate
 
@@ -421,9 +425,15 @@ title: E1: One-step safe landing across all worktree origins
 
 summary: Verify automatic adoption, rebase, verification, fast-forward landing, and cleanup for plugin, AGY native, and manual worktrees
 
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
+
 class: verdict
 
 target: E2E suite in throwaway repos passes for plugin-created, AGY-native, and manual worktrees from adoption through rebase, verify, FF land, and cleanup
+
+value: 28/28 core e2e tests passed (self, agents, external adoption & single-step land)
+
+result: met
 
 parent: obj-safe-land
 
@@ -442,9 +452,15 @@ title: E3: PR, squash, and read-only conflict preview
 
 summary: Verify green PR creation (preserving worktree), single-commit squash landing, and side-effect-free conflict prediction
 
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
+
 class: verdict
 
 target: --pr, --squash, and read-only preview all pass automated verification in throwaway repos
+
+value: --pr push, --squash (keep & cleanup), and read-only preview verified
+
+result: met
 
 parent: obj-safe-land
 
@@ -459,9 +475,15 @@ title: E2: Zero violations of landing safety redlines
 
 summary: Verify serialized concurrent landings, refusal on overlapping dirty files in base checkout, and zero force-pushes or automatic rebase aborts
 
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
+
 class: verdict
 
 target: Concurrent landings serialize on repo lock; overlapping dirty files in base refuse FF and preserve worktree; zero force-push and zero auto abort/skip
+
+value: Lock serialization, in-place re-rebase, dirty-base refusal, and zero force-push/auto-abort verified
+
+result: met
 
 parent: obj-safe-land
 
@@ -531,9 +553,15 @@ title: E8: Global status inspection and harmless GC
 
 summary: Verify full worktree status listing, dry-run default for GC, and strict safety gating on --apply
 
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
+
 class: verdict
 
 target: list --all reports every linked worktree accurately; gc defaults to dry-run and --apply removes only clean, merged, idle candidates with no live session
+
+value: list --all and gc dry-run/--apply safety filters verified
+
+result: met
 
 parent: obj-visibility-gc
 
@@ -565,7 +593,9 @@ title: Automatic foreign worktree adoption with ambiguity detection
 
 summary: Adopt AGY App native, forked, or manual linked worktrees by inferring their base branch, halting with candidates when stacked
 
-status: idea
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
 
 priority: P0
 
@@ -628,7 +658,9 @@ title: Structured conflict breakdown and check/test verification gate
 
 summary: Emit per-file base/worktree diffs with lockfile and migration classifications on rebase conflict, plus continue and check/test verification
 
-status: idea
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
 
 priority: P0
 
@@ -691,7 +723,9 @@ title: Repo-level landing lock, in-place re-verify, and safe fast-forward cleanu
 
 summary: Serialize landings with flock, rebase and re-test in place if base moved, fast-forward safely (or squash), and clean up after ancestry check
 
-status: idea
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
 
 priority: P0
 
@@ -775,7 +809,9 @@ title: Deterministic Git state machine core (agy_wt.py and bin/agy-wt)
 
 summary: Implement plan, start, status, preview, pr, abandon, list, and gc subcommands with stdlib-only JSON output, .worktreeinclude, and .agents/agy-wt.json
 
-status: idea
+status: verified
+
+proof: python3 -m unittest discover -s tests -v (28/28 passed on commit ed73672, 2026-12-11)
 
 priority: P0
 
@@ -784,6 +820,23 @@ class: must-have
 effort: L
 
 rank: zm
+
+tag: core
+
+tag: v0-1-0
+
+== issue-abandon-scoped-reset
+kind: issue
+
+title: Limit git reset in abandon to restored patch paths instead of bare git reset
+
+summary: Running bare git reset -q after applying an abandon patch unstages unrelated staged files in the main checkout; scope the reset to only the patch's paths
+
+status: idea
+
+priority: P2
+
+rank: zzl
 
 tag: core
 
