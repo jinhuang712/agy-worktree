@@ -659,6 +659,74 @@ class TestPullRequest(Base):
         self.assertTrue(wt.exists())
 
 
+    def test_pr_with_gh_returns_url_and_keeps_worktree(self):
+        remote = self.T / "remote.git"
+        self.git("init", "-q", "--bare", str(remote), cwd=self.T)
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin")
+        bindir = self.T / "bin"
+        bindir.mkdir()
+        calls = self.T / "gh-calls.txt"
+        gh = bindir / "gh"
+        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{calls}"\n'
+                      'echo "Creating pull request..."\necho "https://github.com/example/repo/pull/7"\n')
+        gh.chmod(0o755)
+        env = {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
+
+        wt = self.start("feat", "sess-A")
+        self.commit(wt, "feat", **{"f.txt": "f\n"})
+        out = self.agy("pr", "--title", "Add f", "--body", "Adds f.", "--draft", cwd=wt, extra_env=env)
+        self.assertEqual(out["pr"], "https://github.com/example/repo/pull/7")
+        self.assertEqual((out["pushed"], out["remote"], out["base"]), ("agy-wt-feat", "origin", "main"))
+        self.assertEqual(calls.read_text().splitlines(),
+                         ["pr", "create", "--base", "main", "--head", "agy-wt-feat", "--title", "Add f",
+                          "--body", "Adds f.", "--draft"])
+        self.assertTrue(wt.exists())
+        self.assertTrue(self.branch_exists("agy-wt-feat"))
+        self.assertEqual(self.git("rev-parse", "refs/heads/agy-wt-feat", cwd=remote).strip(), self.head(wt))
+
+
+class TestPushOnLand(Base):
+    def setUp(self):
+        super().setUp()
+        self.remote = self.T / "remote.git"
+        self.git("init", "-q", "--bare", str(self.remote), cwd=self.T)
+        self.git("remote", "add", "origin", str(self.remote))
+        self.git("push", "-q", "origin", "main")
+        self.config({"push": True})
+
+    def remote_main(self) -> str:
+        return self.git("rev-parse", "refs/heads/main", cwd=self.remote).strip()
+
+    def test_clean_push_updates_remote(self):
+        wt = self.start("feat", "sess-A")
+        self.commit(wt, "feat", **{"f.txt": "f\n"})
+        out = self.agy("land", cwd=wt)
+        self.assertTrue(out["push"]["ok"])
+        self.assertEqual((out["push"]["remote"], out["push"]["ref"]), ("origin", "main"))
+        self.assertEqual(self.remote_main(), self.head())
+        self.assert_cleaned(wt, "agy-wt-feat")
+
+    def test_rejected_push_exits_9_after_landing_and_never_forces(self):
+        other = self.T / "other"
+        self.git("clone", "-q", "-b", "main", str(self.remote), str(other), cwd=self.T)
+        self.git("config", "user.name", "Other", cwd=other)
+        self.git("config", "user.email", "other@example.com", cwd=other)
+        theirs = self.commit(other, "other", **{"o.txt": "o\n"})
+        self.git("push", "-q", "origin", "main", cwd=other)
+
+        wt = self.start("feat", "sess-A")
+        self.commit(wt, "feat", **{"f.txt": "f\n"})
+        out = self.agy("land", cwd=wt, code=9)
+        self.assertEqual(out["state"], "landed")
+        self.assertFalse(out["push"]["ok"])
+        self.assertIn("rejected", out["push"]["error"])
+        self.assertEqual(self.remote_main(), theirs)
+        self.assertEqual((self.R / "f.txt").read_text(), "f\n")
+        self.assert_cleaned(wt, "agy-wt-feat")
+
+
 # 12 ----------------------------------------------------------------------------
 class TestAbandon(Base):
     def test_abandon_restores_changes_unstaged(self):
