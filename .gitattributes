@@ -1,0 +1,7 @@
+*.pmo merge=pmo
+.gitattributes merge=pmo-attrs
+# pmo: generated docs, do not edit this block
+DESIGNS.md merge=pmo-doc
+docs/PHILOSOPHY.md merge=pmo-doc
+docs/PROPOSAL.md merge=pmo-doc
+# pmo: end

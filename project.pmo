@@ -1,0 +1,952 @@
+pmo 1
+
+== cp-1-core-engine
+kind: checkpoint
+
+title: Phase 1: Core state machine and safe landing loop
+
+summary: Build the zero-dependency JSON Git state machine covering adoption, rebase, conflict breakdown, verification, locked fast-forward landing, and cleanup
+
+status: idea
+
+rank: zi
+
+link: delivers feat-adopt-agy-worktrees
+
+link: delivers feat-conflict-and-verify
+
+link: delivers feat-landing-lock-ff
+
+link: delivers feat-wt-state-machine
+
+link: must-pass eval-land-e2e
+
+link: must-pass eval-land-pr-squash
+
+link: must-pass eval-land-safety
+
+link: must-pass eval-status-and-gc
+
+== cp-2-agy-native-plugin
+kind: checkpoint
+
+title: Phase 2: AGY-native plugin, hooks, and seamless isolation
+
+summary: Implement AGY hooks (session file tracking, startup reminders, isolation guard), plugin manifest and core skills, and the CLI launcher
+
+status: idea
+
+rank: zj
+
+link: delivers feat-agy-hooks
+
+link: delivers feat-cli-launcher
+
+link: delivers feat-skills-and-plugin
+
+link: delivers feat-virtual-enter
+
+link: must-pass eval-cli-launcher
+
+link: must-pass eval-selective-fork
+
+link: must-pass eval-session-reminder
+
+link: must-pass eval-virtual-enter
+
+== cp-3-polish-and-verify
+kind: checkpoint
+
+title: Phase 3: End-to-end verification and release readiness
+
+summary: Build the full throwaway-repo e2e test suite, validate the plugin manifest, write docs, and verify local installation
+
+status: idea
+
+rank: zk
+
+link: delivers feat-docs-and-release
+
+link: delivers feat-e2e-tests
+
+link: must-pass eval-plugin-validate
+
+== cp-4-sidecar-ui
+kind: checkpoint
+
+title: Post-v0.1.0: AGY App Sidecar live worktree panel
+
+summary: Add an AUX_PANE visual dashboard on top of the existing JSON state machine contract
+
+status: idea
+
+rank: zl
+
+link: delivers feat-sidecar-panel
+
+== dec-agy-wt-naming
+kind: decision
+
+title: Use agy-worktree as the repository and agy-wt as the dedicated plugin and CLI prefix
+
+summary: Give the plugin its own agy-wt namespace (/agy-wt:*, agy-wt CLI, .agents/agy-wt.json, agy-wt-* branches) to eliminate cross-tool collisions
+
+rank: zzi
+
+link: shapes des-agy-independent-state
+
+---
+## Problem
+Should the plugin reuse the generic `wt` command and skill prefix, or adopt a dedicated `agy-wt` namespace?
+
+## Choice
+Name the repository and display title `agy-worktree` (`Agy Worktree`) and set the plugin manifest `name` and CLI prefix to `agy-wt`: slash commands `/agy-wt:worktree`, `/agy-wt:land`, `/agy-wt:status`, binary `bin/agy-wt`, config `.agents/agy-wt.json`, managed branches `agy-wt-<name>`, stash tag `agy-wt:<name>`, git config `branch.<br>.agyWt*`, and state directory `.git/agy-wt/`.
+
+## Not chosen
+- **Short `wt` prefix**: Risks `PATH` and mental-model collisions with other worktree tools or `claude-code-worktree`.
+
+## Consequences
+Completely collision-free across shells and hosts, unambiguous in mixed environments, and consistent from repository config down to branch prefixes.
+
+== dec-model-driven-isolation
+kind: decision
+
+title: Let the model drive worktree operations instead of script-level argument hijacking
+
+summary: Inform the model of its bound worktree via PreInvocation context and skill guidance rather than silently rewriting paths or wrapping shell commands
+
+rank: zz
+
+link: shapes des-model-driven-isolation
+
+---
+## Problem
+AGY has no built-in `EnterWorktree` tool. When a session forks into a worktree mid-conversation while keeping the same thread, should isolation rely on script-level path/command hijacking (`overwrite`), hard `deny` blocks, or model-driven decisions?
+
+## Choice
+Let the model decide where to read, edit, and run commands. Bind the active worktree to `conversationId` in `.git/agy-wt/`, inform the model of its active worktree once per state transition via `PreInvocation` plus clear skill guidance, and use at most a lightweight `PreToolUse` `ask` confirmation if a stray write targets the shared main checkout—with zero silent `overwrite` or brittle shell wrapping.
+
+## Not chosen
+- **Silent `PreToolUse` `overwrite` path and command hijacking**: Makes legitimate main-checkout reads confusing and requires fragile shell parsing/wrapping.
+- **Hard `PreToolUse` `deny` on all main-checkout accesses**: Overly rigid and adds friction when intentionally reading reference files.
+
+## Consequences
+The agent keeps full agency and context awareness, hooks remain minimal and transparent, and accidental writes to the shared main checkout still require explicit user confirmation.
+
+== dec-one-step-land
+kind: decision
+
+title: Use AGY's lack of a cross-directory Git sandbox for single-step landing
+
+summary: Complete rebase, verification, locked fast-forward merge, and cleanup continuously in one session without a two-phase worktree exit
+
+rank: r
+
+link: shapes des-one-step-land
+
+---
+## Problem
+`claude-code-worktree` splits landing into two separate phases (`land`, `ExitWorktree`, `finish`) because its host blocks cross-directory Git commands from inside a worktree.
+
+## Choice
+Leverage AGY's unrestricted cross-directory command execution so `/wt:land` runs rebase, structured conflict resolution, check/test gates, locked fast-forward landing, and cleanup continuously in one flow (pausing cleanly only when conflicts or test failures need interactive fixes).
+
+## Not chosen
+- **Porting the two-phase exit ceremony literally**: Adds unnecessary friction in AGY without any security benefit.
+
+## Consequences
+Landing feels seamless in one step while the underlying CLI retains composable subcommands for testing and manual recovery.
+
+== dec-safety-redlines
+kind: decision
+
+title: Prioritize safety redlines over automation convenience, with destructive actions off by default
+
+summary: Never force-push, never auto-abort or skip rebase, never overwrite overlapping dirty files on base, and require explicit opt-in for destructive operations
+
+rank: q
+
+link: shapes des-never-destroy-unlanded
+
+---
+## Problem
+Automated branch landing and directory cleanup can destroy uncommitted edits or unmerged commits if edge cases are waved through.
+
+## Choice
+Make zero data loss a hard invariant: never force-push, never run `git rebase --abort` or `--skip` automatically, refuse fast-forward if the base checkout has overlapping dirty files (keeping the worktree intact), verify ancestry before cleanup, keep remote pushes off by default, and default `gc` to dry-run.
+
+## Not chosen
+- **Aggressive auto-cleanup or automatic rollback on conflict**: Reduces prompts slightly at an unacceptable risk of discarding user work.
+
+## Consequences
+Ambiguous or risky conditions halt safely and surface structured options to the user, building long-term trust.
+
+== dec-standalone-repo
+kind: decision
+
+title: Build a standalone AGY-native repository decoupled from claude-code-worktree
+
+summary: Maintain an independent plugin repository for Antigravity with its own directories, configuration, and runtime state
+
+rank: o
+
+link: shapes des-agy-independent-state
+
+---
+## Problem
+Should AGY worktree support live as a dual-host adapter inside `claude-code-worktree` sharing state paths, or in a standalone AGY-native plugin repository?
+
+## Choice
+Create an independent repository at `~/dev/plugins/agy-worktree` tailored for Antigravity, using `.agents/worktrees/`, `.agents/wt.json`, and `.git/agy-wt/` with zero shared directories, config, or runtime state with `claude-code-worktree`.
+
+## Not chosen
+- **Dual-host coupling inside `claude-code-worktree`**: Forces compromises around two distinct host execution models (such as two-phase `EnterWorktree`/`ExitWorktree` workarounds and cross-host hook formats).
+- **Sharing `.claude/` directories and locks**: Mixes host conventions and couples lifecycles across separate tools.
+
+## Consequences
+The architecture targets AGY primitives directly (`PreToolUse`, AGY `conversationId`, App and CLI workflows), staying clean and self-contained while maintaining its own test suite and docs.
+
+== dec-stdlib-state-machine
+kind: decision
+
+title: Implement the core engine as a Python 3 stdlib deterministic state machine with a JSON contract
+
+summary: Push all Git operations and state transitions into a zero-dependency Python script emitting one JSON object and explicit exit codes
+
+rank: p
+
+link: shapes des-hooks-lightweight
+
+---
+## Problem
+Worktree branching, dirty-file splitting, rebasing, repo locking, and safe landing have subtle edge cases that fail unpredictably if an LLM composes ad-hoc Git commands.
+
+## Choice
+Implement all Git state transitions in a Python 3 standard-library script behind a thin `bin/` wrapper; each subcommand emits a single JSON object and uses explicit exit codes for success, preconditions, pending conflicts, failed checks, and push errors.
+
+## Not chosen
+- **Prompt-only skills invoking raw `git`**: Unreliable under dirty-file classification, moved base branches, concurrent landing races, and atomic cleanup.
+- **Third-party runtime dependencies**: Adds install friction and slows hook cold starts.
+
+## Consequences
+Zero install dependencies, fast hook execution, and deterministic behavior verifiable in automated end-to-end tests.
+
+== des-adopt-foreign-wt
+kind: design
+
+title: Adopt any linked worktree automatically, refusing to guess when ambiguous
+
+summary: Infer base branch and fork point for AGY App or manual worktrees on first contact, halting with candidate branches if stacked
+
+rank: t
+
+---
+Foreign linked worktrees without metadata are adopted automatically on first contact by inspecting the main checkout's active branch, `origin/HEAD`, and merge-base. If the branch also contains commits from another local branch (indicating a stacked branch), halt immediately, return the candidate branches, and require explicit confirmation.
+
+== des-agy-independent-state
+kind: design
+
+title: Independent AGY directory and state conventions
+
+summary: Keep worktrees, config, session logs, and landing locks under AGY-specific paths with zero overlap with claude-code-worktree
+
+rank: s
+
+---
+Linked worktrees live inside `.agents/worktrees/<name>` (auto-excluded via `.git/info/exclude`), repository configuration is read from `.agents/agy-wt.json`, gitignored file patterns come from root `.worktreeinclude`, per-session edit logs, active bindings, and repo landing locks live in `.git/agy-wt/`, stash tags use `agy-wt:<name>`, git config keys use `branch.<br>.agyWt*`, and managed branches use the `agy-wt-` prefix.
+
+== des-english-docs
+kind: design
+
+title: All repository documentation, pmo items, and code comments are written in English
+
+summary: Keep every tracked artifact, doc, pmo entry, and code comment in English regardless of chat language
+
+rank: zzk
+
+---
+User conversations happen in Chinese unless asked otherwise, while all repository docs, READMEs, skills, code comments, and pmo store items are written strictly in English.
+
+== des-hooks-lightweight
+kind: design
+
+title: Keep AGY hooks millisecond-fast and fail-open on unexpected errors
+
+summary: Run stdlib-only hooks quickly and exit cleanly outside Git repos or on transient errors without interrupting normal work
+
+rank: v
+
+---
+`PostToolUse` records only repo-local file edits and refreshes session liveness timestamps. `SessionStart` injects an AGY `injectSteps` notice only when unlanded or dirty worktrees exist. Unexpected errors or non-Git workspaces exit silently with status 0 so normal development is never blocked.
+
+== des-model-driven-isolation
+kind: design
+
+title: Model-driven worktree navigation with lightweight main-checkout safety
+
+summary: Never silently rewrite tool arguments or parse/wrap shell commands; provide clear worktree context so the model acts explicitly, with a light confirmation guard on stray main-checkout writes
+
+rank: zzj
+
+---
+Do not mutate tool arguments with `PreToolUse` `overwrite` or parse/wrap `run_command` strings. Inject the active worktree binding via `PreInvocation` when binding state changes so the model chooses explicit worktree paths and commands; apply only a lightweight `PreToolUse` `ask` prompt when a file write targets the shared main checkout while bound.
+
+== des-never-destroy-unlanded
+kind: design
+
+title: Never discard or overwrite unverified user changes
+
+summary: Enforce monotonic safety checks throughout landing and GC so no failure mode can lose commits or dirty edits
+
+rank: u
+
+---
+Never force-push and never run `git rebase --abort` or `--skip` on the agent's initiative. Refuse fast-forward when the base checkout has overlapping dirty files, preserving the worktree intact. Confirm `git merge-base --is-ancestor` before removing a branch or worktree. Restrict GC to clean, fully merged, idle worktrees with no live session, and default to dry-run.
+
+== des-one-step-land
+kind: design
+
+title: Run rebase, verify, locked fast-forward, and cleanup in one continuous flow
+
+summary: Deliver a single uninterrupted landing flow inside one AGY conversation
+
+rank: w
+
+---
+Once changes are committed in the worktree, landing proceeds end-to-end: rebase onto the base branch, resolve any conflicts with full diff context, run configured `check` and `test` gates, hold the repo landing lock to re-verify if the base moved and fast-forward, confirm ancestry, and clean up the worktree, branch, metadata, and any active virtual-enter binding.
+
+== disc-plugin-command-name
+kind: issue
+
+title: Should the plugin and command prefix be wt or agy-wt?
+
+summary: Decide between short /wt:* skill and wt CLI names vs dedicated agy-wt naming to avoid multi-tool collisions
+
+status: verified
+
+proof: Resolved in dec-agy-wt-naming
+
+priority: P0
+
+class: discussion
+
+rank: y
+
+tag: agy-native
+
+tag: v0-1-0
+
+link: relates dec-agy-wt-naming
+
+---
+Decide the user-facing plugin identifier and command prefix:
+
+- **Option A (`agy-worktree` plugin + short `wt` prefix)**: `/wt:worktree`, `/wt:land`, `/wt:status`, and `wt` CLI binary. Fast to type and matches existing muscle memory, though `PATH` precedence matters if another `wt` binary exists outside AGY sessions (inside AGY, plugin `bin/` is prepended to `PATH`).
+- **Option B (`agy-worktree` plugin + dedicated `agy-wt` prefix)**: `/agy-worktree:worktree` (or `agy-wt` skills) and `agy-wt` CLI binary. Completely collision-free across shells, at the cost of slightly longer commands.
+
+== disc-sidecar-panel
+kind: issue
+
+title: Should a later phase add an AGY App Sidecar live worktree panel?
+
+summary: Decide whether Phase 2 should add an AUX_PANE web panel showing live worktrees, dirty files, conflict previews, and one-click actions
+
+status: idea
+
+priority: P2
+
+class: discussion
+
+rank: z
+
+tag: post-v0-1-0
+
+tag: ui
+
+link: blocks feat-sidecar-panel
+
+---
+Phase 1 focuses on a rock-solid state machine, hooks, skills, and CLI launcher. Decide whether a follow-up phase should leverage AGY's Sidecar `AUX_PANE` web UI to display live worktrees, ahead/behind counts, dirty files, conflict previews, and one-click land or GC triggers.
+
+== disc-virtual-enter-mode
+kind: issue
+
+title: Should mid-session worktree isolation use a hard guard (deny) or transparent redirection (overwrite)?
+
+summary: Compare PreToolUse deny guardrails requiring explicit worktree paths against PreToolUse overwrite path redirection and command wrapping
+
+status: verified
+
+proof: Resolved in dec-model-driven-isolation
+
+priority: P0
+
+class: discussion
+
+rank: x
+
+tag: agy-native
+
+tag: v0-1-0
+
+link: relates dec-model-driven-isolation
+
+---
+AGY does not have a built-in `EnterWorktree` tool. When a user forks into a worktree mid-conversation and stays in the same session, we must choose the isolation mechanism:
+
+- **Option A (Hard deny guard + hint)**: `PreInvocation` reminds the agent of the bound worktree path; `PreToolUse` denies writes targeting the main checkout and commands not aimed at the worktree. Zero magic and fully explicit, though the model may occasionally hit a deny retry if it forgets the worktree path.
+- **Option B (Transparent overwrite redirection + command wrapping)**: Use AGY's `PreToolUse` `overwrite` capability to rewrite file paths under the main checkout into the bound worktree and wrap `run_command` execution in the worktree directory. Feels closest to native switching, but requires careful exemptions when intentionally inspecting the main checkout or running complex shell scripts.
+
+== eval-cli-launcher
+kind: eval
+
+title: E6: One-command isolated CLI launch
+
+summary: Verify terminal launcher creates a worktree and starts an agy CLI session directly inside it
+
+class: verdict
+
+target: CLI launcher creates a managed worktree and execs agy directly with that worktree as cwd
+
+parent: obj-session-isolation
+
+rank: k
+
+link: checks feat-cli-launcher
+
+== eval-land-e2e
+kind: eval
+
+title: E1: One-step safe landing across all worktree origins
+
+summary: Verify automatic adoption, rebase, verification, fast-forward landing, and cleanup for plugin, AGY native, and manual worktrees
+
+class: verdict
+
+target: E2E suite in throwaway repos passes for plugin-created, AGY-native, and manual worktrees from adoption through rebase, verify, FF land, and cleanup
+
+parent: obj-safe-land
+
+rank: i
+
+link: checks feat-adopt-agy-worktrees
+
+link: checks feat-conflict-and-verify
+
+link: checks feat-wt-state-machine
+
+== eval-land-pr-squash
+kind: eval
+
+title: E3: PR, squash, and read-only conflict preview
+
+summary: Verify green PR creation (preserving worktree), single-commit squash landing, and side-effect-free conflict prediction
+
+class: verdict
+
+target: --pr, --squash, and read-only preview all pass automated verification in throwaway repos
+
+parent: obj-safe-land
+
+rank: k
+
+link: checks feat-wt-state-machine
+
+== eval-land-safety
+kind: eval
+
+title: E2: Zero violations of landing safety redlines
+
+summary: Verify serialized concurrent landings, refusal on overlapping dirty files in base checkout, and zero force-pushes or automatic rebase aborts
+
+class: verdict
+
+target: Concurrent landings serialize on repo lock; overlapping dirty files in base refuse FF and preserve worktree; zero force-push and zero auto abort/skip
+
+parent: obj-safe-land
+
+rank: j
+
+link: checks feat-landing-lock-ff
+
+== eval-plugin-validate
+kind: eval
+
+title: E9: AGY plugin validation and zero-dependency compliance
+
+summary: Verify plugin manifest and hooks pass agy plugin validate with zero third-party packages and green e2e suite
+
+class: verdict
+
+target: agy plugin validate . passes with zero errors, runtime uses Python 3 stdlib only, and full e2e suite is green
+
+parent: obj-agy-native-quality
+
+rank: i
+
+link: checks feat-docs-and-release
+
+link: checks feat-e2e-tests
+
+link: checks feat-skills-and-plugin
+
+== eval-selective-fork
+kind: eval
+
+title: E4: Accurate per-session dirty file separation
+
+summary: Verify ours/theirs/shared/unknown classification under concurrent multi-session edits and moving only this session's files
+
+class: verdict
+
+target: Under concurrent multi-session edits, ours/theirs/shared/unknown classification is exact and only this session's files move into the worktree
+
+parent: obj-session-isolation
+
+rank: i
+
+link: checks feat-agy-hooks
+
+== eval-session-reminder
+kind: eval
+
+title: E7: Quiet on-demand reminder at session start
+
+summary: Verify SessionStart hook emits an AGY injectSteps notice only when unlanded or dirty worktrees exist, staying silent otherwise
+
+class: verdict
+
+target: SessionStart hook emits valid AGY injectSteps reminder when unlanded/dirty worktrees exist and stays completely silent when none exist
+
+parent: obj-visibility-gc
+
+rank: i
+
+link: checks feat-agy-hooks
+
+== eval-status-and-gc
+kind: eval
+
+title: E8: Global status inspection and harmless GC
+
+summary: Verify full worktree status listing, dry-run default for GC, and strict safety gating on --apply
+
+class: verdict
+
+target: list --all reports every linked worktree accurately; gc defaults to dry-run and --apply removes only clean, merged, idle candidates with no live session
+
+parent: obj-visibility-gc
+
+rank: j
+
+link: checks feat-wt-state-machine
+
+== eval-virtual-enter
+kind: eval
+
+title: E5: Model-driven mid-session isolation and automatic unbinding
+
+summary: Verify mid-session worktree binding delivers clear context to the model, guards stray main-checkout writes without hijacking tool calls, and unbinds after landing
+
+class: verdict
+
+target: Mid-session binding injects active worktree context cleanly, stray main-checkout writes trigger a safety prompt without silent arg rewriting, and landing unbinds the session
+
+parent: obj-session-isolation
+
+rank: j
+
+link: checks feat-virtual-enter
+
+== feat-adopt-agy-worktrees
+kind: feature
+
+title: Automatic foreign worktree adoption with ambiguity detection
+
+summary: Adopt AGY App native, forked, or manual linked worktrees by inferring their base branch, halting with candidates when stacked
+
+status: idea
+
+priority: P0
+
+class: must-have
+
+effort: M
+
+rank: zn
+
+tag: core
+
+tag: v0-1-0
+
+== feat-agy-hooks
+kind: feature
+
+title: AGY hooks (session edit tracking, startup reminder, active context)
+
+summary: Track write_file/edit_file edits per conversationId in PostToolUse and emit AGY injectSteps reminders in SessionStart
+
+status: idea
+
+priority: P0
+
+class: must-have
+
+effort: M
+
+rank: zq
+
+tag: agy-native
+
+tag: v0-1-0
+
+== feat-cli-launcher
+kind: feature
+
+title: AGY CLI isolated launcher (agy-wt open)
+
+summary: Fill the missing native CLI worktree flag by creating a worktree and launching agy directly inside it via agy-wt open
+
+status: idea
+
+priority: P1
+
+class: must-have
+
+effort: S
+
+rank: zt
+
+tag: cli
+
+tag: v0-1-0
+
+== feat-conflict-and-verify
+kind: feature
+
+title: Structured conflict breakdown and check/test verification gate
+
+summary: Emit per-file base/worktree diffs with lockfile and migration classifications on rebase conflict, plus continue and check/test verification
+
+status: idea
+
+priority: P0
+
+class: must-have
+
+effort: M
+
+rank: zo
+
+tag: core
+
+tag: v0-1-0
+
+== feat-docs-and-release
+kind: feature
+
+title: Documentation, plugin validation, and local install verification
+
+summary: Write clear README and configuration docs, pass agy plugin validate ., and verify real local plugin installation
+
+status: idea
+
+priority: P1
+
+class: must-have
+
+effort: S
+
+rank: zv
+
+tag: release
+
+tag: v0-1-0
+
+== feat-e2e-tests
+kind: feature
+
+title: Full-scenario end-to-end automated test suite
+
+summary: Test multi-session separation, foreign adoption, conflict diffs, landing locks, overlapping dirty base refusal, PR/squash, GC, and AGY hook contracts in throwaway repos
+
+status: idea
+
+priority: P0
+
+class: must-have
+
+effort: L
+
+rank: zu
+
+tag: v0-1-0
+
+tag: verification
+
+== feat-landing-lock-ff
+kind: feature
+
+title: Repo-level landing lock, in-place re-verify, and safe fast-forward cleanup
+
+summary: Serialize landings with flock, rebase and re-test in place if base moved, fast-forward safely (or squash), and clean up after ancestry check
+
+status: idea
+
+priority: P0
+
+class: must-have
+
+effort: M
+
+rank: zp
+
+tag: core
+
+tag: v0-1-0
+
+== feat-sidecar-panel
+kind: feature
+
+title: AGY Sidecar AUX_PANE live worktree board
+
+summary: Expose an AGY Sidecar web UI in the auxiliary pane showing worktrees, ahead/behind counts, dirty files, conflict previews, and quick actions
+
+status: idea
+
+priority: P2
+
+class: good-to-have
+
+effort: L
+
+rank: zw
+
+tag: post-v0-1-0
+
+tag: ui
+
+== feat-skills-and-plugin
+kind: feature
+
+title: AGY plugin manifest and core skills (/agy-wt:worktree, /agy-wt:land, /agy-wt:status)
+
+summary: Author plugin.json (name: agy-wt), hooks.json, rules/AGENTS.md, and core skills covering selective fork, conflict-aware one-step landing, PR workflow, and global status
+
+status: idea
+
+priority: P0
+
+class: must-have
+
+effort: M
+
+rank: zs
+
+tag: agy-native
+
+tag: v0-1-0
+
+== feat-virtual-enter
+kind: feature
+
+title: Model-driven mid-session worktree entry and soft safety guard
+
+summary: Bind the session to its new worktree via PreInvocation context so the model works explicitly inside it, with a lightweight confirmation prompt on stray main-checkout writes and automatic unbinding on land
+
+status: idea
+
+priority: P0
+
+class: magical
+
+effort: M
+
+rank: zr
+
+tag: agy-native
+
+tag: v0-1-0
+
+== feat-wt-state-machine
+kind: feature
+
+title: Deterministic Git state machine core (agy_wt.py and bin/agy-wt)
+
+summary: Implement plan, start, status, preview, pr, abandon, list, and gc subcommands with stdlib-only JSON output, .worktreeinclude, and .agents/agy-wt.json
+
+status: idea
+
+priority: P0
+
+class: must-have
+
+effort: L
+
+rank: zm
+
+tag: core
+
+tag: v0-1-0
+
+== m-v0-1-0
+kind: milestone
+
+title: v0.1.0 Initial Release
+
+summary: Standalone AGY-native worktree plugin delivering selective per-session isolation, one-step safe landing, CLI launcher, and green e2e verification
+
+status: idea
+
+rank: zx
+
+---
+`v0.1.0` delivers Phases 1–3 (`cp-1-core-engine`, `cp-2-agy-native-plugin`, `cp-3-polish-and-verify`) and passes all 9 evals (`eval-land-e2e` through `eval-plugin-validate`).
+
+The Sidecar AUX_PANE live board (`cp-4-sidecar-ui`) is explicitly scheduled post-`v0.1.0`.
+
+== obj-agy-native-quality
+kind: objective
+
+title: Zero external dependencies and AGY-native engineering quality
+
+summary: Pure Python 3 standard-library state machine passing AGY plugin validation and full end-to-end tests
+
+rank: n
+
+== obj-safe-land
+kind: objective
+
+title: One-step safe landing from any worktree
+
+summary: Adopt any linked worktree (plugin, AGY App native, or manual) and land it back onto its base branch cleanly, verified, and fast-forwarded
+
+rank: k
+
+== obj-session-isolation
+kind: objective
+
+title: Selective per-session isolation and frictionless entry
+
+summary: Move only the current session's dirty files into a worktree mid-conversation without losing context, with isolation guardrails and a CLI launcher
+
+rank: l
+
+== obj-visibility-gc
+kind: objective
+
+title: Repository-wide visibility and harmless garbage collection
+
+summary: Surface unlanded worktrees quietly on session start, provide a read-only global status table, and safely reclaim idle merged worktrees
+
+rank: m
+
+== philosophy
+kind: doc
+
+title: Design Philosophy and Principles
+
+summary: Core stances guiding every feature tradeoff and architectural boundary in Agy Worktree
+
+rank: j
+
+path: docs/PHILOSOPHY.md
+
+---
+# Design Philosophy and Principles
+
+## 1. AGY-Native First
+
+Design around Antigravity's own hook contracts, `conversationId` tracking, plugin `bin/` PATH integration, App native worktrees, and CLI workflows rather than copying constraints from other hosts. Because AGY has no cross-directory Git sandbox block, landing runs continuously in one session without an artificial two-phase exit.
+
+## 2. Model Decides, State Machine Enforces Determinism
+
+Keep judgment with the model and determinism with the script:
+
+- **The model owns decisions**: what to inspect, where to read and edit, how to merge conflicting intents, when to include untracked files, and when to ask the user.
+- **Never hijack tool arguments behind the model's back**: avoid silent path rewriting or brittle shell-command wrapping; give the model clear worktree context via `PreInvocation` and skills, plus only a lightweight confirmation guard against accidental writes to the shared main checkout.
+- **The state machine enforces Git determinism**: Git queries, session attribution, locking, and atomic cleanup live in a zero-dependency Python 3 stdlib CLI emitting single JSON objects and explicit exit codes.
+
+## 3. Safety Redlines Above Convenience
+
+Always stop and ask or fail safely rather than risking lost commits or clobbered edits:
+
+- Never force-push.
+- Never run `git rebase --abort` or `--skip` automatically.
+- Refuse fast-forward landing when the base checkout has overlapping uncommitted edits, preserving the worktree for retry.
+- Confirm ancestry with `git merge-base --is-ancestor` before deleting any worktree or branch.
+- Keep destructive actions opt-in by default (push off by default; GC defaults to dry-run).
+
+## 4. Independent Evolution, Ephemeral Worktrees
+
+Keep every directory, config file, and lock strictly separate from `claude-code-worktree`. Treat each worktree as a flat, single-task workspace that is removed immediately once verified and landed.
+
+== proposal
+kind: doc
+
+title: Agy Worktree Proposal
+
+summary: Solving multi-agent collaboration on a shared repository without pre-existing worktrees, via an AGY-native worktree workflow
+
+rank: i
+
+path: docs/PROPOSAL.md
+
+---
+# Agy Worktree Proposal
+
+## 1. The Core Problem
+
+When multiple Antigravity agents (concurrent App/CLI sessions and subagents) collaborate on the same repository **without pre-existing worktree isolation**, sharing a single checkout causes collisions:
+
+- Parallel agents overwrite or tangle each other's uncommitted edits in the same working tree.
+- One agent's tests, staging, or commits interfere with another agent's in-flight changes.
+- Splitting a session's edits out mid-flight, reconciling moved base branches, and cleaning up afterward requires manual stashes, rebases, and error-prone Git juggling.
+
+## 2. Our Technical Path
+
+Git worktrees—paired with a lightweight deterministic state machine and a **model-driven** AGY-native workflow (`agy-wt`)—are the technical path to solving shared-checkout multi-agent collaboration cleanly:
+
+- **Per-session attribution & selective mid-session fork**: Track each session's edits via `PostToolUse` so an agent can move *only its own dirty files* into `.agents/worktrees/<name>` mid-conversation without touching other agents' files.
+- **Model-driven isolation (no script hijacking)**: Bind the active worktree to the session and inform the model via `PreInvocation` so the model decides where to read, edit, and run commands—avoiding brittle path rewriting or shell-command wrapping, with only a lightweight confirmation prompt if a stray write targets the shared main checkout.
+- **Single-step safe landing (`/agy-wt:land`)**: Adopt any linked worktree (self-created, AGY App native, or manual), rebase onto the moved base branch, supply structured per-file diffs so the model resolves conflicts with full intent (auto-regenerating lockfiles, stopping for humans on migrations), run `.agents/agy-wt.json` check/test gates, serialize concurrent landings via a repo lock, fast-forward (or open a green PR), and clean up immediately.
+- **CLI entry & repository housekeeping**: Provide `agy-wt open` for isolated CLI sessions, quiet `SessionStart` reminders for unlanded worktrees, `/agy-wt:status` read-only inspection and conflict preview, `.worktreeinclude` copying, and dry-run safe GC.
+
+## 3. Target User Experience
+
+1. **Zero-friction collaboration on a shared checkout**: Multiple agents can start in the same repository safely; any session can isolate itself mid-conversation with `/agy-wt:worktree` carrying only its own edits while keeping full conversation context.
+2. **Seamless adoption of AGY App native worktrees**: Worktrees created via AGY App New worktree, Fork, or manual `git worktree add` are adopted automatically, refusing to guess when stacked commits make the base ambiguous.
+3. **One-command safe landing**: `/agy-wt:land` aligns with the latest base, gives the model clear conflict context, runs project checks/tests, serializes concurrent landings under a lock, fast-forwards safely, and deletes the worktree and branch immediately.
+4. **Green pull requests with review continuity**: `/agy-wt:land --pr` pushes the verified branch (never forced) and opens a PR with `gh`, keeping the worktree for review follow-ups.
+5. **One-command isolated CLI launch**: `agy-wt open` spins up a managed worktree and launches `agy` directly inside it.
+6. **Repository-wide visibility and harmless GC**: Quiet startup reminders appear only when unlanded work exists; `/agy-wt:status` inspects all worktrees read-only; GC defaults to dry-run and only cleans clean, merged, idle candidates with no live session.
+
+## 4. Explicit Non-Goals
+
+- **Completely independent of `claude-code-worktree`**: Separate directories, config, session tracking, and landing locks.
+- **No stacked worktrees**: Never spawn a worktree inside another worktree; keep one flat worktree per task and delete on land.
+- **No Git host reimplementation**: Delegate PR creation to `gh`, or safely push the branch when `gh` is unavailable.
+- **No heavy UI in `v0.1.0`**: Focus `v0.1.0` on the deterministic JSON state machine, hooks, skills, and CLI launcher; defer a Sidecar auxiliary panel past `v0.1.0`.
+
+## 5. Target Release (v0.1.0)
+
+`v0.1.0` delivers Phases 1–3 (`cp-1-core-engine`, `cp-2-agy-native-plugin`, `cp-3-polish-and-verify`) with all 9 evals passing (`eval-land-e2e` through `eval-plugin-validate`). The Sidecar UI panel (`cp-4-sidecar-ui`) is explicitly deferred past `v0.1.0`.
+
+== rel-v0-1-0
+kind: release
+
+title: v0.1.0
+
+summary: Initial public-ready release: deterministic state machine, AGY hooks and skills, CLI launcher, and full e2e verification
+
+status: idea
+
+rank: zy
+
+link: ships cp-1-core-engine
+
+link: ships cp-2-agy-native-plugin
+
+link: ships cp-3-polish-and-verify
+
+link: ships m-v0-1-0

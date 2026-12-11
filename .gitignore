@@ -1,0 +1,6 @@
+pmo.html
+__pycache__/
+*.pyc
+.DS_Store
+.agents/worktrees/
+project.pmo.lock
