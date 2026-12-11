@@ -36,7 +36,7 @@ title: Phase 2: AGY-native plugin, hooks, and seamless isolation
 
 summary: Implement AGY hooks (session file tracking, startup reminders, isolation guard), plugin manifest and core skills, and the CLI launcher
 
-status: idea
+status: claimed
 
 rank: zj
 
@@ -63,7 +63,7 @@ title: Phase 3: End-to-end verification and release readiness
 
 summary: Build the full throwaway-repo e2e test suite, validate the plugin manifest, write docs, and verify local installation
 
-status: idea
+status: claimed
 
 rank: zk
 
@@ -616,7 +616,7 @@ title: AGY hooks (session edit tracking, startup reminder, active context)
 
 summary: Track write_file/edit_file edits per conversationId in PostToolUse and emit AGY injectSteps reminders in SessionStart
 
-status: idea
+status: claimed
 
 priority: P0
 
@@ -637,7 +637,7 @@ title: AGY CLI isolated launcher (agy-wt open)
 
 summary: Fill the missing native CLI worktree flag by creating a worktree and launching agy directly inside it via agy-wt open
 
-status: idea
+status: claimed
 
 priority: P1
 
@@ -681,7 +681,7 @@ title: Documentation, plugin validation, and local install verification
 
 summary: Write clear README and configuration docs, pass agy plugin validate ., and verify real local plugin installation
 
-status: idea
+status: claimed
 
 priority: P1
 
@@ -702,7 +702,7 @@ title: Full-scenario end-to-end automated test suite
 
 summary: Test multi-session separation, foreign adoption, conflict diffs, landing locks, overlapping dirty base refusal, PR/squash, GC, and AGY hook contracts in throwaway repos
 
-status: idea
+status: claimed
 
 priority: P0
 
@@ -767,7 +767,7 @@ title: AGY plugin manifest and core skills (/agy-wt:worktree, /agy-wt:land, /agy
 
 summary: Author plugin.json (name: agy-wt), hooks.json, rules/AGENTS.md, and core skills covering selective fork, conflict-aware one-step landing, PR workflow, and global status
 
-status: idea
+status: claimed
 
 priority: P0
 
@@ -788,7 +788,7 @@ title: Model-driven mid-session worktree entry and soft safety guard
 
 summary: Bind the session to its new worktree via PreInvocation context so the model works explicitly inside it, with a lightweight confirmation prompt on stray main-checkout writes and automatic unbinding on land
 
-status: idea
+status: claimed
 
 priority: P0
 
@@ -832,7 +832,7 @@ title: Limit git reset in abandon to restored patch paths instead of bare git re
 
 summary: Running bare git reset -q after applying an abandon patch unstages unrelated staged files in the main checkout; scope the reset to only the patch's paths
 
-status: idea
+status: claimed
 
 priority: P2
 
