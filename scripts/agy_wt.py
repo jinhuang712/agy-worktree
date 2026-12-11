@@ -1193,6 +1193,12 @@ def cmd_finish(args):
 
 # --- abandon / list / gc ------------------------------------------------------
 
+def applied_paths(main: Path, before: str) -> list[str]:
+    """Paths whose index entry differs from the tree `before`, renames split into both sides."""
+    out = git("diff-index", "--cached", "--name-only", "-z", "--no-renames", before, cwd=main)
+    return [p for p in out.split("\0") if p]
+
+
 def cmd_abandon(args):
     repo = Repo()
     branch = resolve_branch(repo, args.name)
@@ -1212,11 +1218,14 @@ def cmd_abandon(args):
         if patch.strip():
             patch_file = repo.state_dir / f"abandon-{sanitize(branch)}.patch"
             patch_file.write_text(patch)
+            index_before = git("write-tree", cwd=main).strip()  # fails on unmerged entries: nothing applied
             rc, _, err = git_rc("apply", "--3way", str(patch_file), cwd=main)
             if rc:
                 emit({"ok": False, "error": "could not apply changes back cleanly; worktree left intact",
                       "patch": str(patch_file), "stderr": err.strip()[-2000:]}, EXIT_ERR)
-            git("reset", "-q", cwd=main)  # leave changes unstaged, like a normal working tree
+            touched = applied_paths(main, index_before)
+            if touched:  # the restored changes stay unstaged; staged work in main keeps its staged state
+                git("reset", "-q", index_before, "--", *touched, cwd=main)
             steps.append(f"applied worktree changes back into {main} (patch kept at {patch_file})")
     steps += cleanup(repo, m, force_branch=True)
     emit({"ok": True, "steps": steps, "patch": str(patch_file) if patch_file else None})

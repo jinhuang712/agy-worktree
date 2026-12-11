@@ -676,6 +676,19 @@ class TestAbandon(Base):
         self.assertEqual((self.R / "b.txt").read_text(), "uncommitted b\n")
         self.assert_cleaned(wt, "agy-wt-feat")
 
+    def test_abandon_keeps_unrelated_staged_files_staged(self):
+        wt = self.start("feat", "sess-A")
+        self.git("mv", "r.txt", "renamed.txt", cwd=wt)
+        self.commit(wt, "wt work", **{"n.txt": "new\n", "a.txt": "changed in wt\n"})
+        self.write(self.R / "other.txt", "staged in main\n")
+        self.write(self.R / "b.txt", "b staged in main\n")
+        self.git("add", "other.txt", "b.txt")
+        self.agy("abandon", "feat")
+        self.assertEqual(sorted(self.porcelain().splitlines()),
+                         [" D r.txt", " M a.txt", "?? n.txt", "?? renamed.txt", "A  other.txt", "M  b.txt"])
+        self.assertEqual(self.git("diff", "--cached", "--name-only").split(), ["b.txt", "other.txt"])
+        self.assert_cleaned(wt, "agy-wt-feat")
+
     def test_abandon_discard(self):
         wt = self.start("feat", "sess-A")
         self.commit(wt, "wt work", **{"n.txt": "new\n"})
